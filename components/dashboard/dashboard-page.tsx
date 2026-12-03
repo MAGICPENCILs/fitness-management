@@ -15,6 +15,7 @@ import {
 import { Banknote, RefreshCw, TrendingUp, UserCheck, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatCard } from "@/components/ui/stat-card";
+import { OccupancyCard } from "@/components/dashboard/occupancy-card";
 
 import type { DashboardData } from "@/lib/dashboard-data";
 
@@ -37,7 +38,8 @@ function DashboardSkeleton() {
   );
 }
 
-export function DashboardPage({ initialData }: { initialData: DashboardData }) {
+/** แยกรอบอัปเดตยอดเช็กอินจากรายรับ เพื่อไม่ให้การติดตามสาขาดึงประวัติการชำระเงินซ้ำ */
+export function DashboardPage({ initialData, branchId }: { initialData: DashboardData; branchId: number }) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -97,7 +99,8 @@ export function DashboardPage({ initialData }: { initialData: DashboardData }) {
         <>
           <section aria-labelledby="stats-heading">
             <h2 id="stats-heading" className="sr-only">ตัวเลขสำคัญ</h2>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+              <OccupancyCard branchId={branchId} />
               {stats.map((stat) => <StatCard key={stat.label} {...stat} />)}
             </div>
           </section>

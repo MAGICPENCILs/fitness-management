@@ -10,6 +10,7 @@ import { ScanLine, Loader2, CheckCircle2, DoorOpen, Radio, TriangleAlert, XCircl
 
 type ScanResult = {
   result: "APPROVED" | "REJECTED";
+  scanId?: number;
   reason?: string;
   warning?: string | null;
   door?: {
@@ -26,6 +27,7 @@ type ScanResult = {
     daysLeft: number;
   };
 };
+type CheckoutPreview = { visitId: number; memberCode: string; memberName: string };
 
 /** แสดงรูปผ่าน gateway ที่ตรวจสิทธิ์ปัจจุบันโดยไม่ cache และสร้าง image ใหม่เมื่อ reference เปลี่ยนเพื่อไม่แสดงภาพระบุตัวตนเก่า */
 export function ScanPage({
@@ -40,6 +42,9 @@ export function ScanPage({
   const router = useRouter();
   const [serial, setSerial] = useState("");
   const [pointId, setPointId] = useState("");
+  const [checkout, setCheckout] = useState(false);
+  const [preview, setPreview] = useState<CheckoutPreview | null>(null);
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [error, setError] = useState("");
@@ -50,22 +55,51 @@ export function ScanPage({
     if (!serial.trim() || loading || reading) return;
     setLoading(true);
     setError("");
+    setNotice("");
+    setScanResult(null);
+    setPreview(null);
     try {
-      const res = await fetch("/api/scan", {
+      const res = await fetch(checkout ? "/api/access-visits/checkout" : "/api/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serial: serial.trim(), scanPointId: pointId ? Number(pointId) : undefined }),
+        body: JSON.stringify(checkout ? { serial: serial.trim() } : { serial: serial.trim(), scanPointId: pointId ? Number(pointId) : undefined }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "ไม่สามารถตรวจสิทธิ์ได้");
-      setScanResult(data);
-      router.refresh();
+      if (checkout) setPreview(data);
+      else {
+        setScanResult(data);
+        router.refresh();
+      }
     } catch (scanError) {
       setError(scanError instanceof Error ? scanError.message : "ไม่สามารถตรวจสิทธิ์ได้");
     } finally {
       setLoading(false);
     }
   };
+
+  /** ยืนยันเฉพาะรายการที่แสดงให้พนักงานตรวจแล้ว ไม่เปลี่ยนเป้าหมายหากส่งคำขอเดิมซ้ำ */
+  async function confirmMovement() {
+    const body = checkout && preview ? { serial: serial.trim(), visitId: preview.visitId }
+      : !checkout && scanResult?.result === "APPROVED" && scanResult.scanId ? { scanId: scanResult.scanId } : null;
+    if (!body || loading || reading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(checkout ? "/api/access-visits/checkout" : "/api/access-visits/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error ?? "บันทึกไม่ได้ กรุณาลองอีกครั้ง");
+      }
+      handleReset();
+      setNotice(checkout ? "บันทึกออกแล้ว" : "บันทึกเข้าแล้ว");
+      router.refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "บันทึกไม่ได้ กรุณาลองอีกครั้ง");
+    } finally { setLoading(false); }
+  }
 
   /** ขออ่าน credential จาก adapter ฝั่งเซิร์ฟเวอร์ แล้วให้ผู้ใช้กดสแกนเพื่อยืนยันการทำรายการ */
   const handleReadCredential = async () => {
@@ -77,6 +111,7 @@ export function ScanPage({
       const result = await response.json();
       if (!response.ok || result.status !== "READ")
         throw new Error("เครื่องอ่านไม่พร้อมใช้งาน");
+      handleReset();
       setSerial(result.serial);
     } catch (readError) {
       setError(readError instanceof Error ? readError.message : "เครื่องอ่านไม่พร้อมใช้งาน");
@@ -93,6 +128,8 @@ export function ScanPage({
   /** ล้างผลเดิมก่อนรับสมาชิกคนถัดไป เพื่อลดความเสี่ยงในการอ่านข้อมูลผิดคน */
   const handleReset = () => {
     setScanResult(null);
+    setPreview(null);
+    setNotice("");
     setSerial("");
     setError("");
   };
@@ -101,7 +138,7 @@ export function ScanPage({
     <div className="mx-auto max-w-lg space-y-6 p-4 sm:p-6 lg:p-8">
       <div>
         <p className="mb-1 text-sm font-medium text-info">Access control</p>
-        <h1 className="text-balance text-2xl font-bold sm:text-3xl">สแกนเข้าใช้บริการ</h1>
+        <h1 className="text-balance text-2xl font-bold sm:text-3xl">สแกนเข้า–ออก</h1>
         <p className="text-muted-foreground text-sm">
           สแกน QR Code หรือพิมพ์รหัสบัตร
         </p>
@@ -111,7 +148,13 @@ export function ScanPage({
         </div>
       </div>
 
-      {scanPoints.length > 0 ? (
+      <fieldset disabled={loading || reading} className="flex flex-wrap gap-x-5 gap-y-1">
+        <legend className="text-sm font-medium">ประเภทการสแกน</legend>
+        <label className="inline-flex min-h-11 items-center gap-2"><input type="radio" name="scan-mode" checked={!checkout} className="accent-primary" onChange={() => { setCheckout(false); handleReset(); }} /> สแกนเข้า</label>
+        <label className="inline-flex min-h-11 items-center gap-2"><input type="radio" name="scan-mode" checked={checkout} className="accent-primary" onChange={() => { setCheckout(true); setPointId(""); handleReset(); }} /> สแกนออก</label>
+      </fieldset>
+      {checkout ? <p className="text-sm text-muted-foreground">ค้นหารายการเข้า ก่อนยืนยันบันทึกออก ระบบไม่สั่งเปิดประตู</p> : null}
+      {!checkout && scanPoints.length > 0 ? (
         <div className="space-y-2">
           <Label htmlFor="scan-point">จุดสแกน</Label>
           <select id="scan-point" value={pointId} disabled={loading || reading} aria-describedby="scan-point-help"
@@ -127,10 +170,10 @@ export function ScanPage({
         <Label htmlFor="scan-serial">รหัสบัตรหรือ QR</Label>
         <div className="flex gap-2">
           <Input id="scan-serial" placeholder="รหัสบัตร เช่น C001" value={serial}
-            onChange={e => setSerial(e.target.value)} onKeyDown={handleKeyDown} readOnly={loading || reading} autoFocus />
+            onChange={e => { handleReset(); setSerial(e.target.value); }} onKeyDown={handleKeyDown} readOnly={loading || reading} autoFocus />
           <Button onClick={handleScan} disabled={loading || reading} className="gap-2 shrink-0">
             {loading ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : <ScanLine className="size-4" aria-hidden="true" />}
-            สแกน
+            {checkout ? "ค้นหารายการเข้า" : "สแกน"}
           </Button>
         </div>
       </div>
@@ -139,6 +182,17 @@ export function ScanPage({
         อ่านจากเครื่อง
       </Button>
       {error ? <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{error}</p> : null}
+      {notice ? <p className="rounded-lg border border-success/30 bg-success-surface p-3 text-sm font-medium text-success" role="status">{notice}</p> : null}
+      {preview ? (
+        <section aria-label="รายการที่จะบันทึกออก" className="space-y-3 rounded-xl border bg-card p-4">
+          <p className="font-semibold">{preview.memberName}</p>
+          <p className="text-sm text-muted-foreground">{preview.memberCode} · ตรวจว่าออกจากพื้นที่แล้วก่อนยืนยัน</p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={confirmMovement} disabled={loading || reading}>ยืนยันบันทึกออก</Button>
+            <Button variant="outline" onClick={handleReset} disabled={loading || reading}>ยกเลิก</Button>
+          </div>
+        </section>
+      ) : null}
 
       {/* ผลลัพธ์ */}
       {scanResult && (
@@ -215,7 +269,13 @@ export function ScanPage({
           ) : null}
 
           {/* ปุ่มสแกนต่อ */}
-          <Button variant="outline" className="w-full" onClick={handleReset}>
+          {scanResult.result === "APPROVED" && scanResult.scanId ? (
+            <div className="space-y-2 border-t pt-3">
+              <p id="confirm-entry-help" className="text-sm text-muted-foreground">ยืนยันเมื่อเห็นสมาชิกผ่านทางเข้าสาขาแล้วเท่านั้น ไม่ใช้กับการสแกนภายในพื้นที่</p>
+              <Button className="w-full" onClick={confirmMovement} disabled={loading || reading} aria-describedby="confirm-entry-help">ยืนยันว่าเข้าพื้นที่แล้ว</Button>
+            </div>
+          ) : null}
+          <Button variant="outline" className="w-full" onClick={handleReset} disabled={loading || reading}>
             สแกนต่อ
           </Button>
         </div>

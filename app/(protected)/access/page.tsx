@@ -23,9 +23,10 @@ export default async function AccessPage() {
                 <div className="min-w-0 break-words">
                   <p className="font-medium">{row.point ?? "ไม่ระบุจุด"}</p>
                   <p className="text-muted-foreground">{row.scannedAt ? scanTime.format(row.scannedAt) : "ไม่ระบุเวลา"}</p>
+                  {row.checkedInAt ? <p className="text-muted-foreground">เข้า {scanTime.format(row.checkedInAt)}{row.checkedOutAt ? ` · ออก ${scanTime.format(row.checkedOutAt)}` : " · ยังไม่บันทึกออก"}</p> : null}
                 </div>
                 <span className={row.result === "APPROVED" ? "shrink-0 text-success" : "shrink-0 text-destructive"}>
-                  {row.result === "APPROVED" ? "อนุมัติ" : "ปฏิเสธ"}
+                  {row.checkedOutAt ? "ออกแล้ว" : row.checkedInAt ? "เข้าแล้ว" : row.result === "APPROVED" ? "อนุมัติ" : "ปฏิเสธ"}
                 </span>
               </li>
             ))}

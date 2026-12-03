@@ -4,7 +4,9 @@ import { getCurrentBranchId } from "@/lib/branch-service";
 
 export const dynamic = "force-dynamic";
 
+/** เริ่ม dashboard และการติดตามจำนวนใหม่เมื่อสลับสาขา ไม่คงตัวเลขของสาขาเดิมไว้ */
 export default async function Home() {
-  const data = await getDashboardData(await getCurrentBranchId());
-  return <DashboardPage initialData={data} />;
+  const branchId = await getCurrentBranchId();
+  const data = await getDashboardData(branchId);
+  return <DashboardPage key={branchId} branchId={branchId} initialData={data} />;
 }

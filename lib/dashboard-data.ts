@@ -1,8 +1,17 @@
 import "server-only";
 
-import { and, eq, gte } from "drizzle-orm";
+import { and, countDistinct, eq, gte, isNotNull, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { members, payments } from "@/db/schema";
+import { accessLogs, members, payments } from "@/db/schema";
+
+/** นับสมาชิกจากรายการที่ยืนยันเข้าและยังไม่ออก แม้ข้ามเที่ยงคืน โดยไม่รวมสมาชิกที่ยกเลิก */
+export async function getBranchOccupancy(branchId: number) {
+  const [row] = await db.select({ count: countDistinct(accessLogs.memberId) })
+    .from(accessLogs).innerJoin(members, eq(members.id, accessLogs.memberId))
+    .where(and(eq(accessLogs.branchId, branchId), isNotNull(accessLogs.checkedInAt),
+      isNull(accessLogs.checkedOutAt), ne(members.status, "CANCELLED")));
+  return row.count;
+}
 
 export type DashboardData = {
   totalMembers: number;
