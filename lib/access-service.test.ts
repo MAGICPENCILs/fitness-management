@@ -68,7 +68,7 @@ function scanTestDb() {
         }
         else if (table === notifications) state.warnings.push(...[value].flat());
         else throw new Error(`UNEXPECTED_INSERT ${getTableName(table)}`);
-        return [{ affectedRows: 1 }];
+        return [{ affectedRows: 1, insertId: table === accessLogs ? 100 + state.logs.length : 0 }];
       },
     };
     return query;
@@ -110,7 +110,7 @@ describe("scan transaction safety", () => {
   });
 
   it.each(["CARD-007", "FQR.test-token"])("locks the member before package evaluation and access-log insertion for %s", async serial => {
-    expect(await processCardScan(fixture.tx, 10, serial, now)).toMatchObject({ result: "APPROVED", warning: "เหลืออีก 6 วัน" });
+    expect(await processCardScan(fixture.tx, 10, serial, now)).toMatchObject({ result: "APPROVED", scanId: 101, warning: "เหลืออีก 6 วัน" });
     expect(fixture.state.events.slice(0, 5)).toEqual([
       serial.startsWith("FQR.") ? "read:member_access_tokens" : "read:card_pool",
       "lock:update:members", "read:member_packages", "read:access_settings", "insert:access_logs",

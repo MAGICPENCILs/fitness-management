@@ -12,6 +12,7 @@ export type AccessScanResult =
   | { result: "REJECTED"; reason: string }
   | {
       result: "APPROVED";
+      scanId: number;
       member: {
         id: number;
         memberCode: string;
@@ -84,7 +85,32 @@ function isDuplicateEntryError(error: unknown): boolean {
   return "cause" in error && isDuplicateEntryError(error.cause);
 }
 
-/** ตรวจบัตร/แพ็กเกจในสาขาเดียว โดยล็อกสมาชิกก่อนเขียน audit/notification เพื่อไม่ให้ deadlock ถูกกลืนแล้วเปิดประตูโดยไม่มี log */
+/** ใช้กฎบัตร/QR เดียวกันทั้งเข้าและออก; โหมดล็อกใช้หลังล็อกสมาชิกในขั้นยืนยันออกเท่านั้น */
+export async function resolveScanCredential(tx: Pick<DbTransaction, "select">, branchId: number, serial: string, now: Date, lock = false) {
+  if (serial.startsWith("FQR.")) {
+    const tokenHash = hashMemberAccessToken(serial);
+    const query = tx
+      .select({ memberId: memberAccessTokens.memberId })
+      .from(memberAccessTokens)
+      .where(
+        and(
+          eq(memberAccessTokens.tokenHash, tokenHash),
+          eq(memberAccessTokens.branchId, branchId),
+          isNull(memberAccessTokens.revokedAt),
+          gt(memberAccessTokens.expiresAt, now),
+        ),
+      )
+      .limit(1);
+    const [token] = await (lock ? query.for("update") : query);
+    return { memberId: token?.memberId ?? null, auditSerial: `QR:${tokenHash.slice(0, 12)}` };
+  }
+  const query = tx.select({ memberId: cardPool.memberId, status: cardPool.status }).from(cardPool)
+    .where(and(eq(cardPool.serial, serial), eq(cardPool.branchId, branchId))).limit(1);
+  const [card] = await (lock ? query.for("update") : query);
+  return { memberId: card?.status === "IN_USE" ? card.memberId : null, auditSerial: serial };
+}
+
+/** ตรวจบัตร/แพ็กเกจในสาขาเดียวและล็อกสมาชิกก่อนเขียนประวัติ */
 export async function processCardScan(
   tx: DbTransaction,
   branchId: number,
@@ -98,32 +124,7 @@ export async function processCardScan(
       .where(and(eq(accessScanPoints.id, scanPointId), eq(accessScanPoints.branchId, branchId))).limit(1);
     if (!point) throw new ScanPointNotFoundError();
   }
-  let memberId: number | null = null;
-  let auditSerial = serial;
-  if (serial.startsWith("FQR.")) {
-    const tokenHash = hashMemberAccessToken(serial);
-    const [token] = await tx
-      .select({ memberId: memberAccessTokens.memberId })
-      .from(memberAccessTokens)
-      .where(
-        and(
-          eq(memberAccessTokens.tokenHash, tokenHash),
-          eq(memberAccessTokens.branchId, branchId),
-          isNull(memberAccessTokens.revokedAt),
-          gt(memberAccessTokens.expiresAt, now),
-        ),
-      )
-      .limit(1);
-    memberId = token?.memberId ?? null;
-    auditSerial = `QR:${tokenHash.slice(0, 12)}`;
-  } else {
-    const [card] = await tx
-      .select({ memberId: cardPool.memberId, status: cardPool.status })
-      .from(cardPool)
-      .where(and(eq(cardPool.serial, serial), eq(cardPool.branchId, branchId)))
-      .limit(1);
-    memberId = card?.status === "IN_USE" ? card.memberId : null;
-  }
+  const { memberId, auditSerial } = await resolveScanCredential(tx, branchId, serial, now);
   if (!memberId)
     return rejectAccess(tx, branchId, auditSerial, "ไม่พบบัตรหรือ QR หมดอายุ", now, undefined, scanPointId);
 
@@ -180,33 +181,24 @@ export async function processCardScan(
       scanPointId,
     );
 
-  if (memberPackage?.packageType === "DAILY") {
-    try {
-      // unique key ระดับฐานข้อมูลปิดการแข่งขันจากหลายจุดสแกน โดยยึดวันที่ประเทศไทยไม่ขึ้นกับ timezone ของ MySQL
-      await tx.insert(accessLogs).values({
-        branchId,
-        memberId: member.id,
-        serial: auditSerial,
-        result: "APPROVED",
-        reason: null,
-        scannedAt: now,
-        dailyUseDate: today,
-        scanPointId,
-      });
-    } catch (error) {
-      if (!isDuplicateEntryError(error)) throw error;
-      return rejectAccess(tx, branchId, auditSerial, "สิทธิ์รายวันถูกใช้แล้ววันนี้", now, member.id, scanPointId);
-    }
-  } else {
-    await tx.insert(accessLogs).values({
+  const daily = memberPackage?.packageType === "DAILY";
+  let scanId: number;
+  try {
+    // วันที่ไทยป้องกัน DAILY ซ้ำในฐาน ส่วน ID ใช้ยืนยันการเข้าได้เฉพาะรายการที่อนุมัตินี้
+    const [inserted] = await tx.insert(accessLogs).values({
       branchId,
       memberId: member.id,
       serial: auditSerial,
       result: "APPROVED",
       reason: null,
       scannedAt: now,
+      dailyUseDate: daily ? today : undefined,
       scanPointId,
     });
+    scanId = inserted.insertId;
+  } catch (error) {
+    if (!daily || !isDuplicateEntryError(error)) throw error;
+    return rejectAccess(tx, branchId, auditSerial, "สิทธิ์รายวันถูกใช้แล้ววันนี้", now, member.id, scanPointId);
   }
   if (decision.warning && memberPackage) {
     await recordScanWarning({
@@ -220,6 +212,7 @@ export async function processCardScan(
   }
   return {
     result: "APPROVED",
+    scanId,
     member: {
       id: member.id,
       memberCode: member.memberCode,

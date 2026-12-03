@@ -1,0 +1,8 @@
+# Confirmed access visits
+
+Fitness Plan §2.3 และ Occupancy: นับสมาชิกที่พนักงานยืนยันว่าเข้าพื้นที่สาขาแล้วและยังไม่ได้บันทึกออก ไม่ใช่จำนวนคนจาก sensor หรือจำนวนผลอนุมัติเดิม
+
+1. Schema และยืนยันเข้า → เพิ่มเวลาเข้า/ออกสองช่องที่ไม่มีค่าเริ่มต้นบน access log เดิม และคืน ID จาก scan ที่อนุมัติ; `POST /api/access-visits/confirm` รับ exact ID หลัง trusted origin และ `access.manage` ในสาขาปัจจุบัน ใช้ member lock และ locking reads ตรวจรายการล่าสุด ผล APPROVED อายุไม่เกิน 5 นาที สถานะสมาชิก ACTIVE ไม่มี visit เปิดและไม่ใช้รายการก่อนการออกครั้งล่าสุด; audit ใน transaction เดียวกัน ทดสอบการยืนยันซ้ำ รายการข้ามสาขา หมดอายุ และ rollback
+2. สแกนออก → `POST /api/access-visits/checkout` ภายใต้ trusted origin และ `access.manage`: `{serial}` ใช้ค้นหา visit ที่เปิดอยู่โดยไม่เขียนข้อมูล; `{serial, visitId}` ตรวจบัตรหรือ QR ปัจจุบันอีกครั้งหลังล็อกสมาชิก แล้วปิดเฉพาะ visit เดิมพร้อม audit ที่ไม่มี credential ไม่ให้ retry ของ visit เก่าปิด visit ใหม่ ไม่ตรวจแพ็กเกจ ไม่ใช้ DAILY ซ้ำ ไม่เรียก controller ไม่สร้าง APPROVED admission ใหม่ หาก QR เก่าหมดอายุให้ใช้ QR ใหม่หรือบัตรที่ยังผูกอยู่; การแก้ไขโดยพนักงานเมื่อไม่มี credential เป็นขั้นถัดไป ไม่ทดแทนความปลอดภัยของทางออกจริง
+3. UI และ Dashboard → ปุ่มยืนยันเข้าแยกจากผลอนุมัติ แสดงว่าเป็นการยืนยันผ่านจุดเข้าของสาขา ไม่ใช่จุดภายใน; สแกนออกและยืนยัน visit เป้าหมายก่อนเขียน; แสดงจำนวนสมาชิกที่เช็กอินอยู่แยกตามสาขาและอัปเดตจาก aggregate เท่านั้น ไม่นับรายการอนุมัติที่ยังไม่ยืนยัน, visit ที่ปิด, ประวัติก่อน migration หรือสมาชิก CANCELLED ไม่มีรีเซ็ตตอนเที่ยงคืน
+4. ตรวจรับ → full suite, TypeScript, lint, Drizzle และ build; บน MySQL แยกทดสอบ replay/concurrency และตรวจว่า peak reports, reminder และ DAILY ใช้ admission แบบเดิม ไม่ใช้ visit เป็นจำนวนคนสำหรับอพยพ และไม่เปิด hardware integration จากซอฟต์แวร์ทดสอบ

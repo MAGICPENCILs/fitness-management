@@ -162,6 +162,13 @@
       "when": 1795576073495,
       "tag": "0022_access_scan_points",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1795577150345,
+      "tag": "0023_access_visit_confirmation",
+      "breakpoints": true
     }
   ]
 }
