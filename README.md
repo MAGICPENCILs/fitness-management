@@ -35,7 +35,7 @@ npm run dev
 
 ## Database และ Owner เริ่มต้น
 
-ยืนยันฐานข้อมูลเป้าหมายก่อน apply migration:
+ยืนยันฐานข้อมูลเป้าหมายก่อน apply migration ฐานที่ใช้งานอยู่ให้ข้าม baseline เสมอ สำหรับฐานใหม่ที่ยังว่าง ให้ทำ [ขั้นตอนตั้งต้นฐานใหม่](docs/operations/production-deployment.md#fresh-mysql-database) ก่อน เพราะ migration `0000` เริ่มจากแก้ตารางเดิม ไม่ได้สร้าง schema จากศูนย์
 
 ```powershell
 npx drizzle-kit migrate

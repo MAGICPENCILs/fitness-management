@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/.superpowers/qa/
 
 # isolated development worktrees
 /.worktrees/

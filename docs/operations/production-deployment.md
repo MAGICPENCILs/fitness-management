@@ -85,6 +85,15 @@ Raw roots `/uploads/members` และ `/uploads/privacy-cleanup` รวม nest
 
 ทดสอบ restore ทั้ง DB และ uploads บน isolated disposable environment ตรวจว่า reference อ่านรูปได้และ privacy-cleanup ไม่สูญหายตาม state ใน DB รวมถึงไม่ทำให้ข้อมูลที่ลบตาม PDPA กลับมาเผยแพร่ เก็บหลักฐานไม่ใส่ PII ห้ามถือว่ามี backup DB อย่างเดียวแล้วกู้ระบบได้ครบ
 
+## Fresh MySQL database
+
+ใช้ขั้นตอนนี้เฉพาะ **ฐานใหม่ที่ตั้งใจ provision และไม่มีข้อมูล** ใช้ MySQL/InnoDB ที่รองรับและบังคับ `CHECK` (MySQL 8.0.16 ขึ้นไป) ฐานที่มีระบบเดิมหรือ journal อยู่แล้วให้ข้าม baseline และใช้ขั้นตอน Deploy ตามปกติ ห้ามรัน baseline ทับฐานที่ restore มา หรือฐานที่ migration เคยล้มกลางทาง
+
+1. จาก MySQL client ที่ตรวจสอบปลายทางแล้ว ยืนยันชื่อฐานด้วย `SELECT DATABASE();` และตรวจ `SHOW FULL TABLES;`, `SHOW PROCEDURE STATUS WHERE Db = DATABASE();`, `SHOW FUNCTION STATUS WHERE Db = DATABASE();`, `SHOW EVENTS;` ว่าไม่มีรายการ ต้องใช้บัญชีที่มองเห็น object ครบ ถ้ามีแม้แต่ `__drizzle_migrations` ให้หยุด ห้ามลบหรือทำเครื่องหมายว่าขั้นใดสำเร็จเอง
+2. ขณะไม่มี process อื่นเขียนฐาน ให้รัน `SOURCE db/bootstrap/pre-migration.sql` จาก client ที่เริ่มในโฟลเดอร์โปรเจกต์ ไฟล์นี้เป็น schema อย่างเดียวจาก commit `f300a7b` ก่อน migration แรก ไม่มีข้อมูลสมาชิกหรือบัญชีทดสอบ และไม่มีการสร้างหรือแก้ journal
+3. ตรวจว่า `DATABASE_URL` ชี้ฐานเดียวกัน แล้วรัน `npx drizzle-kit migrate` หลังสำเร็จตรวจ journal ล่าสุดตรงกับ `drizzle/meta/_journal.json` และทดสอบ readiness หลัง start หาก baseline หรือ migration ล้มให้หยุดและตรวจ schema ที่เกิดขึ้นแล้ว เพราะ MySQL อาจ commit DDL บางส่วน อย่ารัน baseline ซ้ำบนฐานเดิม
+4. หลังยืนยัน schema แล้วจึง bootstrap บัญชี Owner ตาม [README](../../README.md#database-และ-owner-เริ่มต้น); อย่า seed รหัสผ่านเริ่มต้นหรือใช้ฐานทดสอบเป็น production
+
 ## Deploy — backup → dry-run → migrate → build/start
 
 1. หลัง release gates ผ่าน ให้หยุดรับ traffic/งานเขียนผ่าน maintenance control ที่ operator เตรียมไว้ รวมงาน background ที่แตะ DB/uploads สำรองและ snapshot จากสถานะเดียวกัน เก็บ release เดิมและ persistent uploads ไว้ ห้ามลบทับ
