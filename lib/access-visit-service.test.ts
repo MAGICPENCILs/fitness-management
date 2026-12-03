@@ -3,7 +3,7 @@ import { accessLogs, cardPool, memberAccessTokens, members } from "@/db/schema";
 import type { DbTransaction } from "@/lib/audit-service";
 import { matches } from "@/lib/notifications/notification-test-db";
 import { hashMemberAccessToken } from "@/lib/member-token";
-import { checkoutAccessVisit, confirmAccessVisit, findOpenAccessVisit } from "./access-visit-service";
+import { checkoutAccessVisit, confirmAccessVisit, correctAccessVisitCheckout, findOpenAccessVisit, findOpenAccessVisitByCode } from "./access-visit-service";
 
 const now = new Date("2026-12-03T02:00:00Z");
 const recent = new Date(+now - 60_000);
@@ -106,6 +106,35 @@ describe("checkout the selected visit", () => {
   ] as const)("ไม่ปิด visit เมื่อ%s", async (_name, branchId, serial, expected) => {
     const { tx, update } = fixture([{ ...approved, checkedInAt: recent }]);
     await expect(checkoutAccessVisit(tx, branchId, 31, serial, now)).rejects.toMatchObject({ status: expected });
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("manager correction without credential", () => {
+  it("ค้นหาด้วยรหัสสมาชิกโดยคืนเฉพาะ visit เปิดในสาขาปัจจุบัน", async () => {
+    const { tx, update } = fixture([{ ...approved, checkedInAt: recent, branchId: 20 }, { ...approved, id: 32, checkedInAt: recent }]);
+    await expect(findOpenAccessVisitByCode(tx, 10, "M007")).resolves.toEqual({ visitId: 32, memberCode: "M007", memberName: "Test Member" });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("ปิดเฉพาะ visit และสมาชิกที่ตรวจยืนยัน ไม่ต้องมีบัตรหรือสิทธิ์แพ็กเกจ", async () => {
+    const { tx, logs, locks } = fixture([{ ...approved, checkedInAt: recent }], "EXPIRED");
+    await expect(correctAccessVisitCheckout(tx, 10, 31, "M007", now)).resolves.toBe(31);
+    expect(logs).toEqual([{ ...approved, checkedInAt: recent, checkedOutAt: now }]);
+    expect(locks).toEqual(["member", "log"]);
+  });
+
+  it.each([[20, "M007"], [10, "M999"]] as const)("ไม่แก้เมื่อรหัสสมาชิกหรือสาขาไม่ตรง (%s, %s)", async (branchId, memberCode) => {
+    const { tx, update } = fixture([{ ...approved, checkedInAt: recent }]);
+    await expect(correctAccessVisitCheckout(tx, branchId, 31, memberCode, now)).rejects.toMatchObject({ status: 404 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("คำขอแก้ไขซ้ำไม่ปิด visit ที่เกิดใหม่", async () => {
+    const next = { ...approved, id: 32, checkedInAt: now };
+    const { tx, logs, update } = fixture([{ ...approved, checkedInAt: recent, checkedOutAt: now }, { ...next }]);
+    await expect(correctAccessVisitCheckout(tx, 10, 31, "M007", now)).rejects.toMatchObject({ status: 409 });
+    expect(logs[1]).toEqual(next);
     expect(update).not.toHaveBeenCalled();
   });
 });

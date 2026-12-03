@@ -1,15 +1,17 @@
 import { ScanPage } from "@/components/access/scan-page";
+import { CheckoutCorrection } from "@/components/access/checkout-correction";
 import { getHardwareHealth } from "@/lib/hardware/adapter";
 import { listAccessScanPoints, listRecentAccessScans } from "@/lib/access-service";
 import { getCurrentBranchId } from "@/lib/branch-service";
 import { requirePermission } from "@/lib/staff-service";
+import { hasPermission } from "@/lib/rbac";
 
 const scanTime = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
 
 /** โหลดจุดและประวัติเฉพาะสาขาที่พนักงานมีสิทธิ์สแกน โดยไม่ส่งรหัสบัตรไปที่หน้าเว็บ */
 export default async function AccessPage() {
   const branchId = await getCurrentBranchId();
-  await requirePermission("access.manage", branchId);
+  const actor = await requirePermission("access.manage", branchId);
   const [scanPoints, recent] = await Promise.all([listAccessScanPoints(branchId), listRecentAccessScans(branchId)]);
   return (
     <ScanPage key={branchId} hardwareHealth={getHardwareHealth()} scanPoints={scanPoints}>
@@ -33,6 +35,7 @@ export default async function AccessPage() {
           </ul>
         ) : <p className="mt-3 text-sm text-muted-foreground">ยังไม่มีประวัติการสแกน</p>}
       </section>
+      {hasPermission(actor, "settings.manage", branchId) ? <CheckoutCorrection /> : null}
     </ScanPage>
   );
 }
